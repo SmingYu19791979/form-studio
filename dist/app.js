@@ -20,6 +20,61 @@ import {capacityLabel} from './product-specs.js';
 import {createSizedModel,migrateProductSize,setPhysicalDimension,resetPhysicalDimension,productProfile,MM_PER_UNIT} from './product-scale.js';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],stage=$('#stage');
 const requestProductInfo=initProductIntake();
+
+// Responsive UI state is kept separate from the serialized scene.
+const libraryNarrow=matchMedia('(max-width: 900px)'), inspectorNarrow=matchMedia('(max-width: 700px)');
+const shellPanels={
+ library:{media:libraryNarrow,toggle:$('#toggle-library'),panel:$('#scene-sidebar')},
+ inspector:{media:inspectorNarrow,toggle:$('#toggle-inspector'),panel:$('#inspector-sidebar')}
+};
+const canvasActions=$('#canvas-actions'), canvasActionSummary=canvasActions.querySelector('summary');
+function panelOpen(name){
+ return document.body.hasAttribute('data-'+name+'-open');
+}
+function setPanelOpen(name,open,{focus=false}={}){
+ const {media,toggle,panel}=shellPanels[name];
+ if(open&&!media.matches)return;
+ const other=name==='library'?'inspector':'library';
+ if(open&&panelOpen(other))setPanelOpen(other,false);
+ document.body.toggleAttribute('data-'+name+'-open',open);
+ toggle.setAttribute('aria-expanded',String(open));
+ if(open&&focus){
+   const first=panel.querySelector(name==='inspector'?'.tabs button.active':'#upload');
+   first?.focus({preventScroll:true});
+ }else if(!open&&focus&&media.matches)toggle.focus({preventScroll:true});
+}
+for(const [name,{media,toggle}] of Object.entries(shellPanels)){
+ toggle.addEventListener('click',()=>setPanelOpen(name,!panelOpen(name),{focus:true}));
+ media.addEventListener('change',()=>setPanelOpen(name,false));
+}
+function closeCanvasActions(restoreFocus=false){
+ if(!canvasActions.open)return;
+ canvasActions.open=false;
+ if(restoreFocus)canvasActionSummary.focus();
+}
+canvasActions.addEventListener('click',event=>{
+ if(event.target.closest('.canvas-action-menu button'))closeCanvasActions(false);
+});
+$('#quick-add').addEventListener('change',()=>closeCanvasActions(true));
+document.addEventListener('pointerdown',event=>{
+ if(!canvasActions.contains(event.target))closeCanvasActions(false);
+ for(const [name,{toggle,panel}] of Object.entries(shellPanels)){
+   if(panelOpen(name)&&!toggle.contains(event.target)&&!panel.contains(event.target))setPanelOpen(name,false);
+ }
+});
+document.addEventListener('keydown',event=>{
+ if(event.key!=='Escape'||$('dialog[open]'))return;
+ if(canvasActions.open){closeCanvasActions(true);event.preventDefault();return;}
+ for(const name of Object.keys(shellPanels)){
+   if(panelOpen(name)){setPanelOpen(name,false,{focus:true});event.preventDefault();return;}
+ }
+});
+function revealInspectorSection(tab,section){
+ document.querySelector('[data-tab='+tab+']').click();
+ setPanelOpen('inspector',true,{focus:true});
+ if(section)requestAnimationFrame(()=>document.getElementById(section).scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'}));
+}
+
 const scene=new T.Scene(),objects=new T.Group();scene.add(objects);scene.background=new T.Color('#e8e2d7');
 const renderer=new T.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.1;renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;stage.append(renderer.domElement);
 let camera=new T.PerspectiveCamera(38,1,.05,3000);camera.setFocalLength(50);camera.position.set(-5,4.5,9);
@@ -92,14 +147,14 @@ function addCommonProp(id){const prop=propCatalog.find(p=>p.id===id);if(!prop)re
 function useQuickLight(id){const control=$('#light-preset');control.value=id;control.dispatchEvent(new Event('change'));document.querySelector('[data-tab=light]').click();say('已应用'+({soft:'柔光',side:'侧光',rim:'轮廓光'}[id])+'布光，可继续调整方向、强度和颜色');}
 $$('[data-common-prop]').forEach(b=>b.onclick=()=>addCommonProp(b.dataset.commonProp));
 $$('[data-quick-light]').forEach(b=>b.onclick=()=>useQuickLight(b.dataset.quickLight));
-$('#quick-light-panel').onclick=()=>document.querySelector('[data-tab=light]').click();
+$('#quick-light-panel').onclick=()=>revealInspectorSection('light');
 function syncProp(object){const prop=object?.userData.stageProp;$('#prop-panel').hidden=!prop;if(!prop)return;$('#prop-color').value=prop.color;for(const axis of ['x','y','z'])$('#prop-size-'+axis).value=(prop.baseMm[axis]*Math.abs(object.scale[axis])).toFixed(1)}
 for(const axis of ['x','y','z'])$('#prop-size-'+axis).onchange=e=>{if(!selected?.userData.stageProp)return;try{setPropDimension(selected,axis,+e.target.value);syncObject();box.update();record();scheduleSave()}catch(err){say(err.message);syncProp(selected)}};
 $('#prop-color').oninput=e=>setPropColor(selected,e.target.value);$('#prop-color').onchange=()=>{record();scheduleSave()};
 const propIcons={cube:'<path d="M4 9 16 3 28 9v14L16 29 4 23Z M4 9l12 6 12-6 M16 15v14"/>',rounded:'<rect x="5" y="5" width="22" height="22" rx="6"/><path d="m8 10 8 4 8-4 M16 14v10"/>',plinth:'<path d="m3 14 18-7 9 5v9l-18 7-9-5Z M3 14l9 5 18-7 M12 19v9"/>',cylinder:'<ellipse cx="16" cy="8" rx="11" ry="5"/><path d="M5 8v16c0 7 22 7 22 0V8"/>',sphere:'<circle cx="16" cy="16" r="12"/><ellipse cx="16" cy="16" rx="5" ry="12"/><path d="M4 16h24"/>',arch:'<path d="M5 28V14a11 11 0 0 1 22 0v14h-6V14a5 5 0 0 0-10 0v14Z"/>',steps:'<path d="M3 27V19h8v-8h8V3h10v24Z M11 19v8 M19 11v16"/>',ribbon:'<path d="M3 10c10-16 16 26 26 10 M3 17c10-16 16 26 26 10 M3 10v7 M29 20v7"/>',bow:'<path d="M15 14C-3-6 0 31 15 18 M17 14C35-6 32 31 17 18 M13 19l-5 9 8-4 7 4-4-9"/><rect x="13" y="12" width="6" height="8" rx="2"/>'};
 for(const prop of propCatalog){const button=document.createElement('button');button.className='prop-card';button.dataset.prop=prop.id;button.title=prop.detail;button.innerHTML='<svg viewBox="0 0 32 32" aria-hidden="true">'+propIcons[prop.icon]+'</svg><span>'+prop.name+'</span>';button.onclick=()=>addCommonProp(prop.id);$('#prop-library').append(button)}
 for(const preset of groundMaterials){const button=document.createElement('button');button.className='ground-swatch '+preset.id;button.dataset.floorMaterial=preset.id;button.setAttribute('aria-pressed','false');button.innerHTML='<span aria-hidden="true"></span>'+preset.name;button.onclick=()=>setSurface(preset.id);$('#ground-materials').append(button)}
-$('#open-props').onclick=()=>{document.querySelector('[data-tab=scene]').click();$('#props-section').scrollIntoView({block:'start',behavior:'smooth'})};$('#quick-add').onchange=e=>{const [kind,id]=e.target.value.split(':');if(kind==='prop')addCommonProp(id);if(kind==='light')useQuickLight(id);e.target.value=''};
+$('#open-props').onclick=()=>revealInspectorSection('scene','props-section');$('#quick-add').onchange=e=>{const [kind,id]=e.target.value.split(':');if(kind==='prop')addCommonProp(id);if(kind==='light')useQuickLight(id);e.target.value=''};
 let importQueue=Promise.resolve();
 function importFiles(files){const run=()=>performImport(files);importQueue=importQueue.then(run,run);return importQueue}
 async function commitGenerated(result){const id=result.metadata?.generationId;let root=id&&items().find(o=>o.userData.generationId===id);if(root)select(root);else root=add(result.model,result.name,result.kind,result.metadata);if(id){clearTimeout(saveTimer);if(!db)db=await openDb();await dbPut(data());$('#save-state').textContent='已自动保存 · 浏览器与应用文件夹';await acknowledgeGeneration(id)}return root}
@@ -111,7 +166,15 @@ $('#text-product').onclick=$('#text-product-library').onclick=addTextProduct;
 $('#import-notice-close').onclick=()=>$('#import-notice').hidden=true;
 $('#asset-file').onchange=e=>{importFiles([...e.target.files]);e.target.value=''};const choose=()=>$('#asset-file').click();$('#upload').onclick=$('#upload-quick').onclick=choose;$('#help-button').onclick=()=>$('#help').showModal();$('#quick-guide-more').onclick=()=>$('#help').showModal();$('#close-help').onclick=()=>$('#help').close();$('#choose-file').onclick=()=>{$('#help').close();choose()};
 let dragCounter=0;const wrap=$('.canvas-wrap');wrap.addEventListener('dragenter',e=>{if(e.dataTransfer?.types.includes('Files')){e.preventDefault();dragCounter++;$('.drop-hint').hidden=false}});wrap.addEventListener('dragover',e=>e.preventDefault());wrap.addEventListener('dragleave',()=>{if(--dragCounter<=0){dragCounter=0;$('.drop-hint').hidden=true}});wrap.addEventListener('drop',e=>{e.preventDefault();dragCounter=0;$('.drop-hint').hidden=true;importFiles([...e.dataTransfer.files])});
-$$('[data-tab]').forEach(b=>b.onclick=()=>{$$('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));$$('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==b.dataset.tab)});
+const inspectorTabs=$$('[data-tab]');
+inspectorTabs.forEach(button=>{
+ button.setAttribute('aria-pressed',String(button.classList.contains('active')));
+ button.onclick=()=>{
+   inspectorTabs.forEach(tab=>{tab.classList.toggle('active',tab===button);tab.setAttribute('aria-pressed',String(tab===button))});
+   $$('[data-panel]').forEach(panel=>panel.hidden=panel.dataset.panel!==button.dataset.tab);
+   $('#inspector-sidebar').scrollTop=0;
+ };
+});
 $$('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));$('#selected-product').onchange=e=>select(items().find(o=>o.userData.uid===e.target.value));$('#object-name').oninput=e=>{if(selected){selected.name=e.target.value||'未命名产品';objectList()}};$('#object-name').onchange=()=>{record();scheduleSave()};
 for(const axis of ['x','y','z'])for(const type of ['pos','rot']){const el=$('#'+type+'-'+axis);el.oninput=()=>{if(!selected||el.value===''||!Number.isFinite(+el.value))return;if(type==='pos')selected.position[axis]=T.MathUtils.clamp(+el.value,-100,100);else selected.rotation[axis]=T.MathUtils.degToRad(+el.value%360);box.update()};el.onchange=()=>{syncObject();record();scheduleSave()}}
 $('#object-scale').oninput=e=>{if(selected){scaleProportionally(selected,+e.target.value/100);syncObject()}};$('#object-scale').onchange=()=>{record();scheduleSave()};
@@ -139,14 +202,14 @@ function updateShadows(){
  Object.assign(key.shadow.camera,{left:-radius,right:radius,top:radius,bottom:-radius,far:radius*4+40});key.shadow.camera.updateProjectionMatrix();
 }
 function draw(){requestAnimationFrame(draw);if(shadowTick++%30===0)updateShadows();controls.update();if(selected&&box.visible)box.update();renderer.render(scene,camera)}applyLights();resize();draw();
-await busy(async()=>{let restored=false;try{db=await openDb();let saved=await new Promise((resolve,reject)=>{const r=db.transaction('projects','readonly').objectStore('projects').get('last');r.onsuccess=()=>resolve(r.result);r.onerror=reject});if(!saved){try{const response=await fetch('/api/project');if(response.ok)saved=(await response.json()).project}catch{}}if(saved){await loadData(saved);restored=true;try{await dbPut(data())}catch(e){console.warn('应用文件夹备份未完成',e)}$('#save-state').textContent='已恢复此浏览器中的布景';say('已恢复布景。可继续编辑，或载入不同产品')}}catch(e){console.warn('本地布景恢复失败',e)}if(!restored){const sample=products.find(p=>p.key==='laneige');jarTemplate=await sample.create(renderer);jarTemplate.position.y+=sample.yOffset;add(createSizedModel(jarTemplate,sample.size),'面霜示意 · 50 ml','示意产品 · 可移动、旋转或移除',{photoSource:sample.references[0],photoConfig:{method:sample.key,tolerance:35},photoResearch:sample.dossier});say('示意产品已就绪，点击“图片生成”导入你的产品')}setTool('orbit')});
+await busy(async()=>{let restored=false;try{db=await openDb();let saved=await new Promise((resolve,reject)=>{const r=db.transaction('projects','readonly').objectStore('projects').get('last');r.onsuccess=()=>resolve(r.result);r.onerror=reject});if(!saved){try{const response=await fetch('/api/project');if(response.ok)saved=(await response.json()).project}catch{}}if(saved){await loadData(saved);restored=true;try{await dbPut(data())}catch(e){console.warn('应用文件夹备份未完成',e)}$('#save-state').textContent='已恢复此浏览器中的布景';say('已恢复布景。可继续编辑，或载入不同产品')}}catch(e){console.warn('本地布景恢复失败',e)}if(!restored){const sample=products.find(p=>p.key==='laneige');jarTemplate=await sample.create(renderer);jarTemplate.position.y+=sample.yOffset;add(createSizedModel(jarTemplate,sample.size),'面霜示意 · 50 ml','示意产品 · 可移动、旋转或移除',{photoSource:sample.references[0],photoConfig:{method:sample.key,tolerance:35},photoResearch:sample.dossier});say('示意产品已就绪，点击“图片生成产品”导入你的产品')}setTool('orbit')});
 
 $('#edit-photo').onclick=async()=>{if(!selected)return;const target=selected;await busy(async()=>{const result=await showPhotoFlow(target.userData.photoSource||(target.userData.generatedRecipe?'':'assets/reference.png'),target.name,{config:{...target.userData.photoConfig,physicalSize:target.userData.physicalSize},extraSources:target.userData.photoExtras,generatedRecipe:target.userData.generatedRecipe,generationId:target.userData.generationId,research:target.userData.photoResearch,edit:true});if(!result)return;const next=normalized(result.model);target.clear();while(next.children.length)target.add(next.children[0]);target.userData.kind=result.config.method!=='parts'?'已研究专属模型 · '+(result.research?.product||'产品'):'分件建模起点 · 需逐款校准';target.userData.photoSource=result.source;target.userData.photoConfig=result.config;target.userData.photoExtras=result.extraSources;target.userData.photoResearch=result.research;target.userData.physicalSize=next.userData.physicalSize;for(const k of ['generatedRecipe','generatedProfile','generationId','generatedRenderRevision'])if(next.userData[k])target.userData[k]=next.userData[k];select(target);applyLights();record();scheduleSave();say('已更新产品分件还原与材质')})};
 
 importQueue=importQueue.then(()=>resumePending());
 
 // All editions expose the same common geometry and lighting shortcuts.
-$('#quick-guide').hidden=!studioConfig.showQuickGuide;$('#quick-guide').open=matchMedia('(min-width: 900px)').matches;
+$('#quick-guide').hidden=!studioConfig.showQuickGuide;$('#quick-guide').open=false;
 
 function setSurface(id){for(const [key,value] of Object.entries(surfaceDefaults(id)))$('#'+key).value=value;applyLights();record();scheduleSave()}
 $('#floor-material').onchange=e=>setSurface(e.target.value);
@@ -174,5 +237,5 @@ for(const theme of sceneThemes){
  button.onclick=()=>applyTheme(theme.id);$('#scene-themes').append(button);
 }
 $('#theme-clear').onclick=()=>{if(!sceneTheme.id)return;const baseline=sceneTheme.baseline,previous=selected;replaceThemeDecorations(objects,[]);sceneTheme={id:null,baseline:null};if(baseline)restoreSettings(baseline.settings,baseline.camera);select(items().includes(previous)?previous:items()[0]||null);syncTheme();record();scheduleSave();say('已移除主题装饰并恢复原布景参数；产品和手动道具保持当前摆放')};
-$('#open-themes').onclick=()=>{document.querySelector('[data-tab=scene]').click();$('#themes-section').scrollIntoView({block:'start',behavior:'smooth'})};
+$('#open-themes').onclick=()=>revealInspectorSection('scene','themes-section');
 syncTheme();
